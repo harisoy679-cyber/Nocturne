@@ -339,8 +339,13 @@ class MainActivity : ComponentActivity() {
     private fun importModel(uri: Uri, slot: Int): String {
         val temp = File(filesDir, "import.tmp")
         contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
-        OrtEnvironment.getEnvironment().createSession(temp.absolutePath).close()
+        val detail = OrtEnvironment.getEnvironment().createSession(temp.absolutePath).use { m ->
+            fun describe(info: Map<String, ai.onnxruntime.NodeInfo>) = info.entries.joinToString { (name, node) ->
+                "$name ${(node.info as? ai.onnxruntime.TensorInfo)?.let { "${it.type} ${it.shape.contentToString()}" }}"
+            }
+            "Input: ${describe(m.inputInfo)}\nOutput: ${describe(m.outputInfo)}"
+        }
         check(temp.renameTo(File(filesDir, "model$slot.onnx"))) { "Model gagal disimpan" }
-        return "${MODELS[slot]} siap"
+        return "${MODELS[slot]} siap\n$detail"
     }
 }
