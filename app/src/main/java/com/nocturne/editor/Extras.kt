@@ -42,7 +42,7 @@ fun PhotoCanvas(bitmap: Bitmap, modifier: Modifier) {
         counts.map { kotlin.math.sqrt(it / max) }
         }
     }
-    Box(modifier.clipToBounds().background(Color.Black).pointerInput(Unit) {
+    Box(modifier.clipToBounds().background(Color(0xFF121212)).pointerInput(Unit) {
         detectTransformGestures { _, move, scale, _ ->
             zoom = (zoom * scale).coerceIn(1f, 8f)
             val limit = Offset(size.width * (zoom - 1) / 2, size.height * (zoom - 1) / 2)

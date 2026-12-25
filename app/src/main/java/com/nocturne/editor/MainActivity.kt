@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.ui.draw.clip
 import android.content.ContentValues
 import android.provider.MediaStore
 import androidx.compose.ui.draw.clipToBounds
@@ -189,7 +190,8 @@ class MainActivity : ComponentActivity() {
                     TextButton({ values.indices.forEach { values[it] = 0f }; base = photo; ops = emptyList() }) { Text("Reset") }
                     var menu by remember { mutableStateOf(false) }
                     Box {
-                        TextButton({ menu = true }, enabled = !busy) { Text("Ekspor") }
+                        Button({ menu = true }, enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) { Text("Ekspor") }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem({ Text("Cepat (ukuran pratinjau)") }, { menu = false; saveQuick() })
                             DropdownMenuItem({ Text("Resolusi penuh (AI diulang)") }, { menu = false; save() })
@@ -207,7 +209,8 @@ class MainActivity : ComponentActivity() {
                 // Konten menu bergeser dan memudar sesuai arah perpindahan tab
                 AnimatedContent(
                     targetState = tab,
-                    modifier = Modifier.fillMaxWidth().height(240.dp).background(Panel).clipToBounds(),
+                    modifier = Modifier.fillMaxWidth().height(240.dp)
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).background(Panel).clipToBounds(),
                     transitionSpec = {
                         val dir = if (targetState > initialState) 1 else -1
                         (slideInHorizontally(tween(280)) { dir * it / 2 } + fadeIn(tween(280))) togetherWith
@@ -297,7 +300,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         val now = chosen.toList()
                                         ops = ops + ("ai:" + now.joinToString("") { if (it) "1" else "0" })
-                                        status = if (now[2]) "Selesai (v12). $starInfo" else "Selesai (v12)"
+                                        status = if (now[2]) "Selesai (v13). $starInfo" else "Selesai (v13)"
                                     } finally { busy = false }
                                 }
                             }, Modifier.fillMaxWidth(), enabled = !busy && chosen.any { it }) { Text("Jalankan model terpilih") }
@@ -305,11 +308,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 }
-                ScrollableTabRow(tab, containerColor = Panel, edgePadding = 0.dp) {
-                    listOf("Cahaya", "Warna", "Detail", "Preset", "AI", "Mask", "Proses").forEachIndexed { i, name ->
-                        Tab(tab == i, { tab = i }, text = { Text(name) })
-                    }
-                }
+                PillTabs(listOf("Cahaya", "Warna", "Detail", "Preset", "AI", "Mask", "Proses"), tab) { tab = it }
             }
             }
             }
@@ -332,7 +331,7 @@ class MainActivity : ComponentActivity() {
             Text(label, fontSize = 13.sp)
             Text("${(values[i] * 100).toInt()}", color = Accent, fontSize = 13.sp)
         }
-        Slider(values[i], { values[i] = it }, valueRange = range)
+        ModernSlider(values[i], { values[i] = it }, range)
     }
 
     @Composable

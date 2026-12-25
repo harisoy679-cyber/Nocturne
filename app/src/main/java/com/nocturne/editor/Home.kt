@@ -55,7 +55,7 @@ fun Library(
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Nocturne v12", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text("Nocturne v13", fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 Hero(onOpen)
                 if (status.isNotEmpty()) Text(status, fontSize = 12.sp)
                 Text("Model AI", fontWeight = FontWeight.SemiBold)

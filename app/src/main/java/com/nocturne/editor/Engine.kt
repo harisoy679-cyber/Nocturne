@@ -174,9 +174,9 @@ private class Net(val s: OrtSession, fallback: Int, val report: (Int) -> Unit) {
     }
 }
 
-private fun tiled(net: Net, m: Img, pre: (Float, Int) -> Float, post: (Float, Int) -> Float): Img {
+private fun tiled(net: Net, m: Img, pre: (Float, Int) -> Float, post: (Float, Int) -> Float, margin: Int = net.size / 8): Img {
     // Tumpang tindih diperkecil agar jumlah potongan sekitar separuhnya
-    val step = net.size * 3 / 4; val off = net.size / 8
+    val off = margin; val step = net.size - 2 * off
     val total = ((m.w + step - 1) / step) * ((m.h + step - 1) / step)
     var done = 0
     val out = FloatArray(m.d.size)
@@ -196,7 +196,7 @@ private fun tiled(net: Net, m: Img, pre: (Float, Int) -> Float, post: (Float, In
 
 private fun denoise(net: Net, m: Img): Img {
     val (med, mad) = stats(m)
-    val out = tiled(net, m, { v, c -> ((v - med[c]) / mad[c] * 0.04f).coerceIn(-10f, 10f) }, { v, c -> v / 0.04f * mad[c] + med[c] })
+    val out = tiled(net, m, { v, c -> ((v - med[c]) / mad[c] * 0.04f).coerceIn(-10f, 10f) }, { v, c -> v / 0.04f * mad[c] + med[c] }, net.size / 16)
     // Seperti GraXpert: bagian sangat terang (bintang) tetap memakai piksel asli
     for (i in out.d.indices) if (m.d[i] >= 10f / 0.04f * mad[i % 3] + med[i % 3]) out.d[i] = m.d[i]
     return out
