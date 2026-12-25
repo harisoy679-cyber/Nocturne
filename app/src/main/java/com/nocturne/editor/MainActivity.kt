@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlinx.coroutines.flow.conflate
 import androidx.compose.foundation.horizontalScroll
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.clickable
@@ -85,10 +86,13 @@ class MainActivity : ComponentActivity() {
         var saved by remember { mutableStateOf(store.all.keys.sorted()) }
         var busy by remember { mutableStateOf(false) }
         val chosen = remember { mutableStateListOf(true, true, false) }
-        LaunchedEffect(base, values.toList()) {
+        // Hanya pengaturan terbaru yang dihitung; perubahan di antaranya dilewati
+        LaunchedEffect(base) {
             val b = base ?: return@LaunchedEffect
-            delay(60)
-            shown = withContext(Dispatchers.Default) { develop(b, values.toList()) }
+            snapshotFlow { values.toList() }.conflate().collect { v ->
+                try { shown = withContext(Dispatchers.Default) { develop(b, v) } }
+                catch (e: OutOfMemoryError) { status = "Memori tidak cukup" }
+            }
         }
 
         fun work(block: suspend () -> Unit) = scope.launch {
@@ -324,7 +328,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // Pratinjau diperkecil (maks. sekitar 2048 px) agar hemat RAM
-    private fun loadPreview(uri: Uri, size: Int = 1600): Bitmap =
+    private fun loadPreview(uri: Uri, size: Int = 1280): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, header, _ ->
             val scale = minOf(1f, size.toFloat() / maxOf(header.size.width, header.size.height))
             decoder.setTargetSize((header.size.width * scale).toInt(), (header.size.height * scale).toInt())
