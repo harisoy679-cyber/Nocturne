@@ -23,6 +23,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import kotlinx.coroutines.flow.conflate
 import androidx.compose.foundation.horizontalScroll
 import kotlinx.coroutines.delay
@@ -97,7 +105,7 @@ class MainActivity : ComponentActivity() {
 
         fun work(block: suspend () -> Unit) = scope.launch {
             status = "Memproses..."
-            try { block() } catch (e: Throwable) { status = "Gagal: ${e.message}" }
+            try { block() } catch (e: Throwable) { status = "Gagal: \${e.message}" }
         }
         val prefs = remember { getSharedPreferences("library", MODE_PRIVATE) }
         var recents by remember {
@@ -169,9 +177,20 @@ class MainActivity : ComponentActivity() {
                 key(source) {
                     PhotoCanvas(if (compare) image else shown ?: image, Modifier.weight(1f).fillMaxWidth())
                 }
-                Column(Modifier.fillMaxWidth().background(Panel).height(240.dp)
+                // Konten menu bergeser dan memudar sesuai arah perpindahan tab
+                AnimatedContent(
+                    targetState = tab,
+                    modifier = Modifier.fillMaxWidth().height(240.dp).background(Panel).clipToBounds(),
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(280)) { dir * it / 5 } + fadeIn(tween(280))) togetherWith
+                            (slideOutHorizontally(tween(200)) { -dir * it / 5 } + fadeOut(tween(150)))
+                    },
+                    label = "menu"
+                ) { current ->
+                Column(Modifier.fillMaxWidth().fillMaxHeight()
                     .verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    when (tab) {
+                    when (current) {
                         0 -> {
                             (0..5).forEach { Adjust(SLIDERS[it], values, it) }
                             Text("Kurva", color = Muted)
@@ -180,7 +199,7 @@ class MainActivity : ComponentActivity() {
                         1 -> {
                             (6..9).forEach { Adjust(SLIDERS[it], values, it) }
                             Chips(HUES, hue) { hue = it }
-                            listOf("Hue", "Saturation", "Luminance").forEachIndexed { i, n -> Adjust("$n ${HUES[hue]}", values, HSL + hue * 3 + i) }
+                            listOf("Hue", "Saturation", "Luminance").forEachIndexed { i, n -> Adjust("$n \${HUES[hue]}", values, HSL + hue * 3 + i) }
                         }
                         2 -> {
                             Adjust("Penajaman", values, SHARP, 0f..1f)
@@ -204,7 +223,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Button({
-                                val name = "Preset saya ${System.currentTimeMillis() / 1000 % 100000}"
+                                val name = "Preset saya \${System.currentTimeMillis() / 1000 % 100000}"
                                 store.edit().putString(name, values.joinToString(",")).apply()
                                 saved = saved + name
                             }, Modifier.fillMaxWidth()) { Text("Simpan pengaturan ini") }
@@ -229,7 +248,7 @@ class MainActivity : ComponentActivity() {
                             }
                             Text("Riwayat proses", color = Muted)
                             ops.forEachIndexed { n, op ->
-                                Text("${n + 1}. " + if (op.startsWith("ai:")) "Model AI" else PROCESSES[op.toInt()], fontSize = 13.sp)
+                                Text("\${n + 1}. " + if (op.startsWith("ai:")) "Model AI" else PROCESSES[op.toInt()], fontSize = 13.sp)
                             }
                             TextButton({ base = photo; ops = emptyList(); status = "" }, enabled = !busy) { Text("Hapus semua proses") }
                         }
@@ -257,6 +276,7 @@ class MainActivity : ComponentActivity() {
                             }, Modifier.fillMaxWidth(), enabled = !busy && chosen.any { it }) { Text("Jalankan model terpilih") }
                         }
                     }
+                }
                 }
                 ScrollableTabRow(tab, containerColor = Panel, edgePadding = 0.dp) {
                     listOf("Cahaya", "Warna", "Detail", "Preset", "AI", "Mask", "Proses").forEachIndexed { i, name ->
@@ -315,7 +335,7 @@ class MainActivity : ComponentActivity() {
     private fun Adjust(label: String, values: MutableList<Float>, i: Int, range: ClosedFloatingPointRange<Float> = -1f..1f) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Text(label, fontSize = 13.sp)
-            Text("${(values[i] * 100).toInt()}", color = Accent, fontSize = 13.sp)
+            Text("\${(values[i] * 100).toInt()}", color = Accent, fontSize = 13.sp)
         }
         Slider(values[i], { values[i] = it }, valueRange = range)
     }
@@ -341,11 +361,11 @@ class MainActivity : ComponentActivity() {
         contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
         val detail = OrtEnvironment.getEnvironment().createSession(temp.absolutePath).use { m ->
             fun describe(info: Map<String, ai.onnxruntime.NodeInfo>) = info.entries.joinToString { (name, node) ->
-                "$name ${(node.info as? ai.onnxruntime.TensorInfo)?.let { "${it.type} ${it.shape.contentToString()}" }}"
+                "$name \${(node.info as? ai.onnxruntime.TensorInfo)?.let { "\${it.type} \${it.shape.contentToString()}" }}"
             }
-            "Input: ${describe(m.inputInfo)}\nOutput: ${describe(m.outputInfo)}"
+            "Input: \${describe(m.inputInfo)}\nOutput: \${describe(m.outputInfo)}"
         }
         check(temp.renameTo(File(filesDir, "model$slot.onnx"))) { "Model gagal disimpan" }
-        return "${MODELS[slot]} siap\n$detail"
+        return "\${MODELS[slot]} siap\n$detail"
     }
 }
