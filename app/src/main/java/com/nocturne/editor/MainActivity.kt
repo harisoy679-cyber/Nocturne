@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
 
         fun work(block: suspend () -> Unit) = scope.launch {
             status = "Memproses..."
-            try { block() } catch (e: Throwable) { status = "Gagal: \${e.message}" }
+            try { block() } catch (e: Throwable) { status = "Gagal: ${e.message}" }
         }
         val prefs = remember { getSharedPreferences("library", MODE_PRIVATE) }
         var recents by remember {
@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
                         1 -> {
                             (6..9).forEach { Adjust(SLIDERS[it], values, it) }
                             Chips(HUES, hue) { hue = it }
-                            listOf("Hue", "Saturation", "Luminance").forEachIndexed { i, n -> Adjust("$n \${HUES[hue]}", values, HSL + hue * 3 + i) }
+                            listOf("Hue", "Saturation", "Luminance").forEachIndexed { i, n -> Adjust("$n ${HUES[hue]}", values, HSL + hue * 3 + i) }
                         }
                         2 -> {
                             Adjust("Penajaman", values, SHARP, 0f..1f)
@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Button({
-                                val name = "Preset saya \${System.currentTimeMillis() / 1000 % 100000}"
+                                val name = "Preset saya ${System.currentTimeMillis() / 1000 % 100000}"
                                 store.edit().putString(name, values.joinToString(",")).apply()
                                 saved = saved + name
                             }, Modifier.fillMaxWidth()) { Text("Simpan pengaturan ini") }
@@ -248,7 +248,7 @@ class MainActivity : ComponentActivity() {
                             }
                             Text("Riwayat proses", color = Muted)
                             ops.forEachIndexed { n, op ->
-                                Text("\${n + 1}. " + if (op.startsWith("ai:")) "Model AI" else PROCESSES[op.toInt()], fontSize = 13.sp)
+                                Text("${n + 1}. " + if (op.startsWith("ai:")) "Model AI" else PROCESSES[op.toInt()], fontSize = 13.sp)
                             }
                             TextButton({ base = photo; ops = emptyList(); status = "" }, enabled = !busy) { Text("Hapus semua proses") }
                         }
@@ -301,7 +301,7 @@ class MainActivity : ComponentActivity() {
     private fun Adjust(label: String, values: MutableList<Float>, i: Int, range: ClosedFloatingPointRange<Float> = -1f..1f) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Text(label, fontSize = 13.sp)
-            Text("\${(values[i] * 100).toInt()}", color = Accent, fontSize = 13.sp)
+            Text("${(values[i] * 100).toInt()}", color = Accent, fontSize = 13.sp)
         }
         Slider(values[i], { values[i] = it }, valueRange = range)
     }
@@ -327,11 +327,11 @@ class MainActivity : ComponentActivity() {
         contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
         val detail = OrtEnvironment.getEnvironment().createSession(temp.absolutePath).use { m ->
             fun describe(info: Map<String, ai.onnxruntime.NodeInfo>) = info.entries.joinToString { (name, node) ->
-                "$name \${(node.info as? ai.onnxruntime.TensorInfo)?.let { "\${it.type} \${it.shape.contentToString()}" }}"
+                "$name ${(node.info as? ai.onnxruntime.TensorInfo)?.let { "${it.type} ${it.shape.contentToString()}" }}"
             }
-            "Input: \${describe(m.inputInfo)}\nOutput: \${describe(m.outputInfo)}"
+            "Input: ${describe(m.inputInfo)}\nOutput: ${describe(m.outputInfo)}"
         }
         check(temp.renameTo(File(filesDir, "model$slot.onnx"))) { "Model gagal disimpan" }
-        return "\${MODELS[slot]} siap\n$detail"
+        return "${MODELS[slot]} siap\n$detail"
     }
 }
