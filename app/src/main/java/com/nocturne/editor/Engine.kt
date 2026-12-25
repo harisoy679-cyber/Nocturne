@@ -157,7 +157,7 @@ private fun stats(m: Img): Pair<FloatArray, FloatArray> {
 }
 
 // Menjalankan satu tile persegi; mendukung layout NHWC maupun NCHW
-private class Net(val s: OrtSession, fallback: Int) {
+private class Net(val s: OrtSession, fallback: Int, val report: (Int) -> Unit) {
     private val name = s.inputNames.first()
     private val shape = (s.inputInfo.getValue(name).info as TensorInfo).shape
     private val nchw = shape[1] == 3L
@@ -175,7 +175,10 @@ private class Net(val s: OrtSession, fallback: Int) {
 }
 
 private fun tiled(net: Net, m: Img, pre: (Float, Int) -> Float, post: (Float, Int) -> Float): Img {
-    val step = net.size / 2; val off = net.size / 4
+    // Tumpang tindih diperkecil agar jumlah potongan sekitar separuhnya
+    val step = net.size * 3 / 4; val off = net.size / 8
+    val total = ((m.w + step - 1) / step) * ((m.h + step - 1) / step)
+    var done = 0
     val out = FloatArray(m.d.size)
     val input = FloatArray(net.size * net.size * 3)
     for (ty in 0 until m.h step step) for (tx in 0 until m.w step step) {
@@ -184,6 +187,7 @@ private fun tiled(net: Net, m: Img, pre: (Float, Int) -> Float, post: (Float, In
             for (c in 0..2) input[net.index(x, y, c)] = pre(m.d[(sy * m.w + sx) * 3 + c], c)
         }
         val r = net.run(input)
+        net.report(++done * 100 / total)
         for (y in 0 until minOf(step, m.h - ty)) for (x in 0 until minOf(step, m.w - tx))
             for (c in 0..2) out[((ty + y) * m.w + tx + x) * 3 + c] = post(r[net.index(x + off, y + off, c)], c).coerceIn(0f, 1f)
     }
@@ -253,8 +257,9 @@ fun runModels(dir: File, chosen: List<Boolean>, src: Bitmap, onStage: (String) -
         onStage("Menjalankan ${MODELS[i]}...")
         val file = File(dir, "model$i.onnx")
         require(file.exists()) { "Model ${MODELS[i]} belum diimpor" }
-        OrtEnvironment.getEnvironment().createSession(file.absolutePath).use { s ->
-            val net = Net(s, if (i == 2) 512 else 256)
+        val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
+        OrtEnvironment.getEnvironment().createSession(file.absolutePath, options).use { s ->
+            val net = Net(s, if (i == 2) 512 else 256) { onStage("${MODELS[i]}: $it%") }
             m = when (i) { 0 -> gradient(net, m); 1 -> denoise(net, m); else -> starless(net, m) }
         }
     }
