@@ -158,10 +158,10 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             val image = photo
             if (image == null) {
-                Library(recents, status,
+                Library(recents, List(MODELS.size) { File(filesDir, "model$it.onnx").exists() }, status,
                     onOpen = { open.launch(arrayOf("image/*")) },
                     onModel = { pickModel(it) },
-                    onPick = { load(it) })
+                    thumbnail = { uri -> Thumbnail(uri) { load(uri) } })
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween) {
                     TextButton({ photo = null; status = "" }) { Text("Galeri") }
@@ -283,40 +283,6 @@ class MainActivity : ComponentActivity() {
                         Tab(tab == i, { tab = i }, text = { Text(name) })
                     }
                 }
-            }
-        }
-    }
-
-    @Composable
-    private fun Library(recents: List<Uri>, status: String, onOpen: () -> Unit, onModel: (Int) -> Unit, onPick: (Uri) -> Unit) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("Nocturne", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                var menu by remember { mutableStateOf(false) }
-                Box {
-                    TextButton({ menu = true }) { Text("Model AI") }
-                    DropdownMenu(menu, { menu = false }) {
-                        MODELS.forEachIndexed { i, name -> DropdownMenuItem({ Text("Impor $name") }, { menu = false; onModel(i) }) }
-                    }
-                }
-            }
-            if (status.isNotEmpty()) Text(status, Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
-            if (recents.isEmpty()) {
-                Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
-                    Text("Belum ada foto", fontSize = 18.sp)
-                    Text("Foto yang Anda buka muncul di sini", color = Muted, fontSize = 13.sp)
-                }
-            } else {
-                Text("Terakhir dibuka", Modifier.padding(16.dp, 8.dp), color = Muted, fontSize = 13.sp)
-                LazyVerticalGrid(GridCells.Fixed(3), Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    items(recents, key = { it.toString() }) { uri -> Thumbnail(uri) { onPick(uri) } }
-                }
-            }
-            Button(onOpen, Modifier.fillMaxWidth().padding(16.dp).height(52.dp), shape = RoundedCornerShape(8.dp)) {
-                Text("Buka foto", fontSize = 16.sp)
             }
         }
     }
