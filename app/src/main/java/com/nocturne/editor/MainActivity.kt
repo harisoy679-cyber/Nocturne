@@ -327,7 +327,9 @@ class MainActivity : ComponentActivity() {
         contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
         val detail = OrtEnvironment.getEnvironment().createSession(temp.absolutePath).use { m ->
             fun describe(info: Map<String, ai.onnxruntime.NodeInfo>) = info.entries.joinToString { (name, node) ->
-                "$name ${(node.info as? ai.onnxruntime.TensorInfo)?.let { "${it.type} ${it.shape.contentToString()}" }}"
+                val tensor = node.info as? ai.onnxruntime.TensorInfo
+                val shape = tensor?.shape?.joinToString(" x ")
+                name + ": " + tensor?.type + " [" + shape + "]"
             }
             "Input: ${describe(m.inputInfo)}\nOutput: ${describe(m.outputInfo)}"
         }
