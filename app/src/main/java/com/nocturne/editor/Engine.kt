@@ -215,7 +215,33 @@ private fun blur(d: FloatArray, size: Int, sigma: Float): FloatArray {
     return pass(pass(d, 1, 0), 0, 1)
 }
 
-private fun starless(net: Net, m: Img) = tiled(net, m, { v, _ -> v * 2 - 1 }, { v, _ -> (v + 1) / 2 })
+var starInfo = ""
+
+// Rentang nilai model StarNet berbeda-beda: coba pada satu potongan di tengah,
+// lalu pilih yang hasilnya paling mirip foto asli (bintang hanya sebagian kecil piksel)
+private fun starless(net: Net, m: Img): Img {
+    val n = net.size
+    val patch = FloatArray(n * n * 3)
+    for (y in 0 until n) for (x in 0 until n) for (c in 0..2) {
+        val sx = (m.w / 2 - n / 2 + x).coerceIn(0, m.w - 1); val sy = (m.h / 2 - n / 2 + y).coerceIn(0, m.h - 1)
+        patch[net.index(x, y, c)] = m.d[(sy * m.w + sx) * 3 + c]
+    }
+    val inputs = listOf<Pair<String, (Float) -> Float>>("-1..1" to { v -> v * 2 - 1 }, "0..1" to { v -> v }, "0..255" to { v -> v * 255 })
+    val outputs = listOf<Pair<String, (Float) -> Float>>("-1..1" to { v -> (v + 1) / 2 }, "0..1" to { v -> v }, "0..255" to { v -> v / 255 })
+    var best = Float.MAX_VALUE; var pre = 0; var post = 0; var range = ""
+    for (i in inputs.indices) {
+        val r = net.run(FloatArray(patch.size) { inputs[i].second(patch[it]) })
+        for (o in outputs.indices) {
+            var sum = 0f
+            for (k in patch.indices) sum += abs(outputs[o].second(r[k]).coerceIn(0f, 1f) - patch[k])
+            val error = sum / patch.size
+            if (error < best) { best = error; pre = i; post = o; range = "${r.min()} s.d. ${r.max()}" }
+        }
+    }
+    starInfo = "StarNet: input ${inputs[pre].first}, output ${outputs[post].first}, selisih $best, nilai $range"
+    check(best < 0.25f) { "Output model tidak dikenali. $starInfo" }
+    return tiled(net, m, { v, _ -> inputs[pre].second(v) }, { v, _ -> outputs[post].second(v) })
+}
 
 private fun gradient(net: Net, m: Img): Img {
     val pad = 8; val inner = net.size - 2 * pad
@@ -247,6 +273,14 @@ private fun gradient(net: Net, m: Img): Img {
     return Img(m.w, m.h, out)
 }
 
+// Pengaturan hemat memori untuk model besar
+fun sessionOptions() = OrtSession.SessionOptions().apply {
+    setIntraOpNumThreads(4)
+    setCPUArenaAllocator(false)
+    setMemoryPatternOptimization(false)
+    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+}
+
 val MODELS = listOf("Gradient removal", "Denoise", "Starless")
 
 // Urutan: gradient, denoise, starless. Satu model dimuat per tahap agar hemat RAM.
@@ -257,7 +291,7 @@ fun runModels(dir: File, chosen: List<Boolean>, src: Bitmap, onStage: (String) -
         onStage("Menjalankan ${MODELS[i]}...")
         val file = File(dir, "model$i.onnx")
         require(file.exists()) { "Model ${MODELS[i]} belum diimpor" }
-        val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
+        val options = sessionOptions()
         OrtEnvironment.getEnvironment().createSession(file.absolutePath, options).use { s ->
             val net = Net(s, if (i == 2) 512 else 256) { onStage("${MODELS[i]}: $it%") }
             m = when (i) { 0 -> gradient(net, m); 1 -> denoise(net, m); else -> starless(net, m) }

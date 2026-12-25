@@ -31,7 +31,8 @@ val PRESETS = listOf(
 fun PhotoCanvas(bitmap: Bitmap, modifier: Modifier) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
-    val bins = remember(bitmap) {
+    val bins by produceState(emptyList<Float>(), bitmap) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val counts = IntArray(64)
         for (y in 0 until bitmap.height step 4) for (x in 0 until bitmap.width step 4) {
             val p = bitmap.getPixel(x, y)
@@ -39,6 +40,7 @@ fun PhotoCanvas(bitmap: Bitmap, modifier: Modifier) {
         }
         val max = maxOf(1, counts.max()).toFloat()
         counts.map { kotlin.math.sqrt(it / max) }
+        }
     }
     Box(modifier.clipToBounds().background(Color.Black).pointerInput(Unit) {
         detectTransformGestures { _, move, scale, _ ->

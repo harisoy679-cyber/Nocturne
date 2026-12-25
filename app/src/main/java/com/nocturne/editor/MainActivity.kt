@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.content.ContentValues
+import android.provider.MediaStore
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -105,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
         fun work(block: suspend () -> Unit) = scope.launch {
             status = "Memproses..."
-            try { block() } catch (e: Throwable) { status = "Gagal: ${e.message}" }
+            try { block() } catch (e: Throwable) { status = "Gagal: ${e.javaClass.simpleName}: ${e.message}" }
         }
         val prefs = remember { getSharedPreferences("library", MODE_PRIVATE) }
         var recents by remember {
@@ -131,32 +133,38 @@ class MainActivity : ComponentActivity() {
         val model = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) work { status = withContext(Dispatchers.IO) { importModel(uri, slot) } }
         }
-        val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
-            val from = source
-            if (uri != null && from != null) {
-                busy = true
-                work {
-                    try {
-                        status = "Mengekspor resolusi penuh..."
-                        withContext(Dispatchers.Default) {
-                            var full = loadPreview(from, Int.MAX_VALUE)
-                            for (op in ops) {
-                                full = if (op.startsWith("ai:")) runModels(filesDir, op.drop(3).map { it == '1' }, full) { status = it }
-                                    else process(full, op.toInt())
-                            }
-                            val done = develop(full, values.toList())
-                            contentResolver.openOutputStream(uri)!!.use { done.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        fun save() {
+            val from = source ?: return
+            busy = true
+            work {
+                try {
+                    status = "Menyimpan resolusi penuh..."
+                    status = withContext(Dispatchers.Default) {
+                        var full = loadPreview(from, Int.MAX_VALUE)
+                        for (op in ops) {
+                            full = if (op.startsWith("ai:")) runModels(filesDir, op.drop(3).map { it == '1' }, full) { status = it }
+                                else process(full, op.toInt())
                         }
-                        status = "Tersimpan"
-                    } finally { busy = false }
-                }
+                        "Tersimpan di " + saveToGallery(develop(full, values.toList()))
+                    }
+                } finally { busy = false }
             }
         }
         fun pickModel(i: Int) { slot = i; model.launch(arrayOf("*/*")) }
         BackHandler(photo != null) { photo = null; status = "" }
 
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            val image = photo
+            AnimatedContent(
+                targetState = photo,
+                contentKey = { it == null },
+                transitionSpec = {
+                    val dir = if (targetState != null) 1 else -1
+                    (slideInHorizontally(tween(350)) { dir * it } + fadeIn(tween(350))) togetherWith
+                        (slideOutHorizontally(tween(350)) { -dir * it / 3 } + fadeOut(tween(250)))
+                },
+                label = "layar"
+            ) { image ->
+            Column(Modifier.fillMaxSize()) {
             if (image == null) {
                 Library(recents, List(MODELS.size) { File(filesDir, "model$it.onnx").exists() }, status,
                     onOpen = { open.launch(arrayOf("image/*")) },
@@ -167,7 +175,7 @@ class MainActivity : ComponentActivity() {
                     TextButton({ photo = null; status = "" }) { Text("Galeri") }
                     TextButton({ compare = !compare }) { Text(if (compare) "Hasil" else "Asli") }
                     TextButton({ values.indices.forEach { values[it] = 0f }; base = photo; ops = emptyList() }) { Text("Reset") }
-                    TextButton({ export.launch("nocturne.jpg") }, enabled = !busy) { Text("Ekspor") }
+                    TextButton({ save() }, enabled = !busy) { Text("Ekspor") }
                 }
                 Row(Modifier.fillMaxWidth(), Arrangement.Center) {
                     TextButton({ jump(step - 1) }, enabled = step > 0) { Text("Urungkan") }
@@ -183,8 +191,8 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().height(240.dp).background(Panel).clipToBounds(),
                     transitionSpec = {
                         val dir = if (targetState > initialState) 1 else -1
-                        (slideInHorizontally(tween(280)) { dir * it / 5 } + fadeIn(tween(280))) togetherWith
-                            (slideOutHorizontally(tween(200)) { -dir * it / 5 } + fadeOut(tween(150)))
+                        (slideInHorizontally(tween(280)) { dir * it / 2 } + fadeIn(tween(280))) togetherWith
+                            (slideOutHorizontally(tween(200)) { -dir * it / 2 } + fadeOut(tween(150)))
                     },
                     label = "menu"
                 ) { current ->
@@ -270,7 +278,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         val now = chosen.toList()
                                         ops = ops + ("ai:" + now.joinToString("") { if (it) "1" else "0" })
-                                        status = "Selesai"
+                                        status = if (now[2]) "Selesai (v12). $starInfo" else "Selesai (v12)"
                                     } finally { busy = false }
                                 }
                             }, Modifier.fillMaxWidth(), enabled = !busy && chosen.any { it }) { Text("Jalankan model terpilih") }
@@ -283,6 +291,8 @@ class MainActivity : ComponentActivity() {
                         Tab(tab == i, { tab = i }, text = { Text(name) })
                     }
                 }
+            }
+            }
             }
         }
     }
@@ -321,11 +331,35 @@ class MainActivity : ComponentActivity() {
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
 
+    private fun saveToGallery(bitmap: Bitmap): String {
+        val folder = "Pictures/Nocturne"
+        val name = "Nocturne_${System.currentTimeMillis()}.jpg"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, folder)
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+        try {
+            contentResolver.openOutputStream(uri)!!.use {
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) { "Gagal menulis JPEG" }
+            }
+            contentResolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+        } catch (e: Throwable) {
+            contentResolver.delete(uri, null, null)
+            throw e
+        }
+        return "$folder/$name"
+    }
+
     // Salin model ke slotnya di penyimpanan aplikasi
     private fun importModel(uri: Uri, slot: Int): String {
         val temp = File(filesDir, "import.tmp")
         contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
-        val detail = OrtEnvironment.getEnvironment().createSession(temp.absolutePath).use { m ->
+        val mb = temp.length() / 1_000_000
+        check(mb > 1) { "File hanya $mb MB, unduhan tidak lengkap atau bukan model" }
+        val detail = OrtEnvironment.getEnvironment().createSession(temp.absolutePath, sessionOptions()).use { m ->
             fun describe(info: Map<String, ai.onnxruntime.NodeInfo>) = info.entries.joinToString { (name, node) ->
                 val tensor = node.info as? ai.onnxruntime.TensorInfo
                 val shape = tensor?.shape?.joinToString(" x ")
@@ -334,6 +368,6 @@ class MainActivity : ComponentActivity() {
             "Input: ${describe(m.inputInfo)}\nOutput: ${describe(m.outputInfo)}"
         }
         check(temp.renameTo(File(filesDir, "model$slot.onnx"))) { "Model gagal disimpan" }
-        return "${MODELS[slot]} siap\n$detail"
+        return "${MODELS[slot]} siap ($mb MB)\n$detail"
     }
 }
