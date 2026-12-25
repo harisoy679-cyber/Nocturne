@@ -342,7 +342,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // Pratinjau diperkecil (maks. sekitar 2048 px) agar hemat RAM
-    private fun loadPreview(uri: Uri, size: Int = 1280): Bitmap =
+    private fun loadPreview(uri: Uri, size: Int = 1600): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, header, _ ->
             val scale = minOf(1f, size.toFloat() / maxOf(header.size.width, header.size.height))
             decoder.setTargetSize((header.size.width * scale).toInt(), (header.size.height * scale).toInt())
