@@ -1,37 +1,44 @@
 package com.nocturne.editor
 
 import ai.onnxruntime.OrtEnvironment
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.SystemBarStyle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.foundation.horizontalScroll
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 private val Bg = Color(0xFF121212)
 private val Panel = Color(0xFF1F1F1F)
@@ -43,97 +50,123 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
-            Surface(Modifier.fillMaxSize(), color = Bg) { Editor() }
-        } }
+        val colors = darkColorScheme(primary = Accent, onPrimary = Color.White, background = Bg, surface = Panel, onSurface = Color(0xFFEDEDED),
+            secondaryContainer = Color(0xFF333333))
+        setContent { MaterialTheme(colors) { Surface(Modifier.fillMaxSize(), color = Bg) { App() } } }
     }
 
     @Composable
-    private fun Editor() {
+    private fun App() {
         val scope = rememberCoroutineScope()
         var photo by remember { mutableStateOf<Bitmap?>(null) }
-        var base by remember { mutableStateOf<Bitmap?>(null) }
-        var shown by remember { mutableStateOf<Bitmap?>(null) }
         var status by remember { mutableStateOf("") }
         var tab by remember { mutableIntStateOf(0) }
-        var slot by remember { mutableIntStateOf(0) }
-        var compare by remember { mutableStateOf(false) }
-        var busy by remember { mutableStateOf(false) }
         val values = remember { mutableStateListOf(*Array(COUNT) { 0f }) }
-        val chosen = remember { mutableStateListOf(true, true, false) }
-        var source by remember { mutableStateOf<Uri?>(null) }
 
+        var base by remember { mutableStateOf<Bitmap?>(null) }
+        var shown by remember { mutableStateOf<Bitmap?>(null) }
+        var compare by remember { mutableStateOf(false) }
+        var slot by remember { mutableIntStateOf(0) }
+        var source by remember { mutableStateOf<Uri?>(null) }
+        var ops by remember { mutableStateOf(listOf<String>()) }
+        var hue by remember { mutableIntStateOf(0) }
+        val history = remember { mutableStateListOf<List<Float>>() }
+        var step by remember { mutableIntStateOf(0) }
+        LaunchedEffect(source, values.toList()) {
+            delay(500)
+            val now = values.toList()
+            if (history.isNotEmpty() && history[step] != now) {
+                while (history.lastIndex > step) history.removeAt(history.lastIndex)
+                history.add(now); step++
+            }
+        }
+        fun jump(to: Int) { step = to; history[to].forEachIndexed { i, x -> values[i] = x } }
+        val store = remember { getSharedPreferences("presets", MODE_PRIVATE) }
+        var saved by remember { mutableStateOf(store.all.keys.sorted()) }
+        var busy by remember { mutableStateOf(false) }
+        val chosen = remember { mutableStateListOf(true, true, false) }
         LaunchedEffect(base, values.toList()) {
             val b = base ?: return@LaunchedEffect
             delay(60)
             shown = withContext(Dispatchers.Default) { develop(b, values.toList()) }
         }
+
         fun work(block: suspend () -> Unit) = scope.launch {
             status = "Memproses..."
             try { block() } catch (e: Throwable) { status = "Gagal: ${e.message}" }
         }
+        val prefs = remember { getSharedPreferences("library", MODE_PRIVATE) }
+        var recents by remember {
+            mutableStateOf(prefs.getString("recent", "")!!.split("\n").filter { it.isNotEmpty() }.map(Uri::parse))
+        }
+        fun load(uri: Uri) {
+            work {
+                val bitmap = withContext(Dispatchers.IO) { loadPreview(uri) }
+                photo = bitmap; base = bitmap; shown = bitmap; source = uri; ops = emptyList()
+                history.clear(); history.add(values.toList()); step = 0
+                values.indices.forEach { values[it] = 0f }
+                recents = (listOf(uri) + recents.filter { it != uri }).take(30)
+                prefs.edit().putString("recent", recents.joinToString("\n")).apply()
+                status = ""
+            }
+        }
         val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                source = uri
-                work {
-                    val b = withContext(Dispatchers.IO) { loadPreview(uri) }
-                    photo = b; base = b; shown = b
-                    values.indices.forEach { values[it] = 0f }
-                    status = ""
-                }
+                load(uri)
             }
         }
         val model = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) work {
-                val temp = File(filesDir, "model$slot.tmp")
-                withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
-                    OrtEnvironment.getEnvironment().createSession(temp.absolutePath).close()
-                    check(temp.renameTo(File(filesDir, "model$slot.onnx"))) { "Model gagal disimpan" }
-                }
-                status = "${MODELS[slot]} siap"
-            }
+            if (uri != null) work { status = withContext(Dispatchers.IO) { importModel(uri, slot) } }
         }
         val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
             val from = source
-            if (uri != null && from != null) work {
+            if (uri != null && from != null) {
                 busy = true
-                try {
-                    status = "Mengekspor..."
-                    val full = withContext(Dispatchers.IO) { loadPreview(from, Int.MAX_VALUE) }
-                    val result = withContext(Dispatchers.Default) { develop(full, values.toList()) }
-                    withContext(Dispatchers.IO) {
-                        contentResolver.openOutputStream(uri)!!.use { result.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                    }
-                    status = "Tersimpan"
-                } finally { busy = false }
+                work {
+                    try {
+                        status = "Mengekspor resolusi penuh..."
+                        withContext(Dispatchers.Default) {
+                            var full = loadPreview(from, Int.MAX_VALUE)
+                            for (op in ops) {
+                                full = if (op.startsWith("ai:")) runModels(filesDir, op.drop(3).map { it == '1' }, full) { status = it }
+                                    else process(full, op.toInt())
+                            }
+                            val done = develop(full, values.toList())
+                            contentResolver.openOutputStream(uri)!!.use { done.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                        }
+                        status = "Tersimpan"
+                    } finally { busy = false }
+                }
             }
         }
+        fun pickModel(i: Int) { slot = i; model.launch(arrayOf("*/*")) }
         BackHandler(photo != null) { photo = null; status = "" }
 
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             val image = photo
             if (image == null) {
-                Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-                    Text("Nocturne", fontSize = 28.sp, color = Accent)
-                    Text("Editor foto dan astrofotografi", color = Muted)
-                    Spacer(Modifier.height(24.dp))
-                    Button({ open.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth()) { Text("Buka foto") }
-                    Text(status, color = Muted)
-                }
+                Library(recents, status,
+                    onOpen = { open.launch(arrayOf("image/*")) },
+                    onModel = { pickModel(it) },
+                    onPick = { load(it) })
             } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton({ photo = null }) { Text("Galeri") }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween) {
+                    TextButton({ photo = null; status = "" }) { Text("Galeri") }
                     TextButton({ compare = !compare }) { Text(if (compare) "Hasil" else "Asli") }
-                    TextButton({ values.indices.forEach { values[it] = 0f }; base = photo }) { Text("Reset") }
+                    TextButton({ values.indices.forEach { values[it] = 0f }; base = photo; ops = emptyList() }) { Text("Reset") }
                     TextButton({ export.launch("nocturne.jpg") }, enabled = !busy) { Text("Ekspor") }
                 }
-                if (status.isNotEmpty()) Text(status, Modifier.padding(horizontal = 12.dp), fontSize = 12.sp)
-                Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), Alignment.Center) {
-                    Image((if (compare) image else shown ?: image).asImageBitmap(), "Foto", Modifier.fillMaxSize())
+                Row(Modifier.fillMaxWidth(), Arrangement.Center) {
+                    TextButton({ jump(step - 1) }, enabled = step > 0) { Text("Urungkan") }
+                    TextButton({ jump(step + 1) }, enabled = step < history.lastIndex) { Text("Ulangi") }
                 }
-                Column(Modifier.fillMaxWidth().background(Panel).height(250.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                if (status.isNotEmpty()) Text(status, Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
+                key(source) {
+                    PhotoCanvas(if (compare) image else shown ?: image, Modifier.weight(1f).fillMaxWidth())
+                }
+                Column(Modifier.fillMaxWidth().background(Panel).height(240.dp)
+                    .verticalScroll(rememberScrollState()).padding(16.dp)) {
                     when (tab) {
                         0 -> {
                             (0..5).forEach { Adjust(SLIDERS[it], values, it) }
@@ -142,47 +175,141 @@ class MainActivity : ComponentActivity() {
                         }
                         1 -> {
                             (6..9).forEach { Adjust(SLIDERS[it], values, it) }
-                            Chips(HUES, 0) {}
-                            listOf("Hue", "Saturation", "Luminance").forEachIndexed { i, n -> Adjust(n, values, HSL + i) }
+                            Chips(HUES, hue) { hue = it }
+                            listOf("Hue", "Saturation", "Luminance").forEachIndexed { i, n -> Adjust("$n ${HUES[hue]}", values, HSL + hue * 3 + i) }
                         }
                         2 -> {
                             Adjust("Penajaman", values, SHARP, 0f..1f)
-                            Text("Rasio potong", color = Muted)
+                            Adjust("Pengecil bintang", values, STARS, 0f..1f)
+                            Adjust("Vignette", values, VIGNETTE)
+                            Text("Potong (dari tengah)", color = Muted)
                             Chips(RATIOS.map { it.first }, values[CROP].toInt()) { values[CROP] = it.toFloat() }
+                        }
+                        3 -> PRESETS.forEach { (name, preset) ->
+                            OutlinedButton({
+                                values.indices.forEach { if (it != CROP && it < GROUND) values[it] = preset[it] ?: 0f }
+                            }, Modifier.fillMaxWidth()) { Text(name) }
+                        }.also {
+                            saved.forEach { name ->
+                                Row {
+                                    OutlinedButton({
+                                        val list = store.getString(name, "")!!.split(",").map { it.toFloat() }
+                                        list.forEachIndexed { i, x -> if (i < values.size) values[i] = x }
+                                    }, Modifier.weight(1f)) { Text(name) }
+                                    TextButton({ store.edit().remove(name).apply(); saved = saved - name }) { Text("Hapus") }
+                                }
+                            }
+                            Button({
+                                val name = "Preset saya ${System.currentTimeMillis() / 1000 % 100000}"
+                                store.edit().putString(name, values.joinToString(",")).apply()
+                                saved = saved + name
+                            }, Modifier.fillMaxWidth()) { Text("Simpan pengaturan ini") }
+                        }
+                        5 -> {
+                            Text("Masking langit dan foreground", color = Muted)
+                            Adjust("Tinggi foreground", values, GROUND, 0f..1f)
+                            Adjust("Eksposur foreground", values, GROUND_LIGHT)
+                        }
+                        6 -> {
+                            PROCESSES.forEachIndexed { i, name ->
+                                OutlinedButton({
+                                    val input = base ?: return@OutlinedButton
+                                    busy = true
+                                    work {
+                                        try {
+                                            base = withContext(Dispatchers.Default) { process(input, i) }
+                                            ops = ops + "$i"; status = "$name diterapkan"
+                                        } finally { busy = false }
+                                    }
+                                }, Modifier.fillMaxWidth(), enabled = !busy) { Text(name) }
+                            }
+                            Text("Riwayat proses", color = Muted)
+                            ops.forEachIndexed { n, op ->
+                                Text("${n + 1}. " + if (op.startsWith("ai:")) "Model AI" else PROCESSES[op.toInt()], fontSize = 13.sp)
+                            }
+                            TextButton({ base = photo; ops = emptyList(); status = "" }, enabled = !busy) { Text("Hapus semua proses") }
                         }
                         else -> {
                             MODELS.forEachIndexed { i, name ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(chosen[i], { chosen[i] = it })
                                     Text(name, Modifier.weight(1f))
-                                    TextButton({ slot = i; model.launch(arrayOf("*/*")) }) { Text("Impor") }
+                                    TextButton({ pickModel(i) }) { Text("Impor") }
                                 }
                             }
                             Button({
-                                val input = base ?: return@Button
+                                val source = base ?: return@Button
+                                busy = true
                                 work {
-                                    busy = true
                                     try {
                                         base = withContext(Dispatchers.Default) {
-                                            runModels(filesDir, chosen.toList(), input) { status = it }
+                                            runModels(filesDir, chosen.toList(), source) { status = it }
                                         }
+                                        val now = chosen.toList()
+                                        ops = ops + ("ai:" + now.joinToString("") { if (it) "1" else "0" })
                                         status = "Selesai"
                                     } finally { busy = false }
                                 }
-                            }, enabled = !busy && chosen.any { it }, modifier = Modifier.fillMaxWidth()) { Text("Jalankan model") }
+                            }, Modifier.fillMaxWidth(), enabled = !busy && chosen.any { it }) { Text("Jalankan model terpilih") }
                         }
                     }
                 }
-                TabRow(tab, containerColor = Panel) {
-                    listOf("Cahaya", "Warna", "Detail", "AI").forEachIndexed { i, n -> Tab(tab == i, { tab = i }, text = { Text(n) }) }
+                ScrollableTabRow(tab, containerColor = Panel, edgePadding = 0.dp) {
+                    listOf("Cahaya", "Warna", "Detail", "Preset", "AI", "Mask", "Proses").forEachIndexed { i, name ->
+                        Tab(tab == i, { tab = i }, text = { Text(name) })
+                    }
                 }
             }
         }
     }
 
     @Composable
+    private fun Library(recents: List<Uri>, status: String, onOpen: () -> Unit, onModel: (Int) -> Unit, onPick: (Uri) -> Unit) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Nocturne", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    TextButton({ menu = true }) { Text("Model AI") }
+                    DropdownMenu(menu, { menu = false }) {
+                        MODELS.forEachIndexed { i, name -> DropdownMenuItem({ Text("Impor $name") }, { menu = false; onModel(i) }) }
+                    }
+                }
+            }
+            if (status.isNotEmpty()) Text(status, Modifier.padding(horizontal = 16.dp), fontSize = 12.sp)
+            if (recents.isEmpty()) {
+                Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
+                    Text("Belum ada foto", fontSize = 18.sp)
+                    Text("Foto yang Anda buka muncul di sini", color = Muted, fontSize = 13.sp)
+                }
+            } else {
+                Text("Terakhir dibuka", Modifier.padding(16.dp, 8.dp), color = Muted, fontSize = 13.sp)
+                LazyVerticalGrid(GridCells.Fixed(3), Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    items(recents, key = { it.toString() }) { uri -> Thumbnail(uri) { onPick(uri) } }
+                }
+            }
+            Button(onOpen, Modifier.fillMaxWidth().padding(16.dp).height(52.dp), shape = RoundedCornerShape(8.dp)) {
+                Text("Buka foto", fontSize = 16.sp)
+            }
+        }
+    }
+
+    @Composable
+    private fun Thumbnail(uri: Uri, onClick: () -> Unit) {
+        val bitmap by produceState<Bitmap?>(null, uri) {
+            value = withContext(Dispatchers.IO) { runCatching { loadPreview(uri, 360) }.getOrNull() }
+        }
+        Box(Modifier.aspectRatio(1f).background(Panel).clickable(onClick = onClick)) {
+            bitmap?.let { Image(it.asImageBitmap(), "Foto", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+    }
+
+    @Composable
     private fun Adjust(label: String, values: MutableList<Float>, i: Int, range: ClosedFloatingPointRange<Float> = -1f..1f) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Text(label, fontSize = 13.sp)
             Text("${(values[i] * 100).toInt()}", color = Accent, fontSize = 13.sp)
         }
@@ -196,10 +323,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Pratinjau diperkecil (maks. sekitar 2048 px) agar hemat RAM
     private fun loadPreview(uri: Uri, size: Int = 1600): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, header, _ ->
             val scale = minOf(1f, size.toFloat() / maxOf(header.size.width, header.size.height))
             decoder.setTargetSize((header.size.width * scale).toInt(), (header.size.height * scale).toInt())
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
+
+    // Salin model ke slotnya di penyimpanan aplikasi
+    private fun importModel(uri: Uri, slot: Int): String {
+        val temp = File(filesDir, "import.tmp")
+        contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use { input.copyTo(it) } }
+        OrtEnvironment.getEnvironment().createSession(temp.absolutePath).close()
+        check(temp.renameTo(File(filesDir, "model$slot.onnx"))) { "Model gagal disimpan" }
+        return "${MODELS[slot]} siap"
+    }
 }
