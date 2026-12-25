@@ -11,12 +11,39 @@ import kotlin.math.abs
 import kotlin.math.pow
 
 val SLIDERS = listOf("Eksposur", "Kontras", "Highlight", "Bayangan", "Putih", "Hitam", "Suhu", "Tint", "Saturasi", "Vibrance")
+
 val HUES = listOf("Merah", "Kuning", "Hijau", "Cyan", "Biru", "Magenta")
 val RATIOS = listOf("Asli" to 0f, "1:1" to 1f, "4:3" to 4f / 3, "16:9" to 16f / 9)
 const val SHARP = 13
 const val HSL = 14
 const val CROP = 32
-const val COUNT = 33
+const val VIGNETTE = 33
+const val STARS = 34
+const val GROUND = 35
+const val GROUND_LIGHT = 36
+const val COUNT = 37
+
+// Meredupkan titik terang kecil (bintang) memakai piksel tergelap di sekitarnya
+private fun shrinkStars(px: IntArray, w: Int, h: Int, amount: Float): IntArray {
+    fun luma(p: Int) = ((p shr 16 and 255) * 54 + (p shr 8 and 255) * 183 + (p and 255) * 19) / 256
+    val out = px.copyOf()
+    for (y in 2 until h - 2) for (x in 2 until w - 2) {
+        val i = y * w + x
+        var low = px[i]
+        for (dy in -2..2) for (dx in -2..2) {
+            val p = px[i + dy * w + dx]
+            if (luma(p) < luma(low)) low = p
+        }
+        if (luma(px[i]) - luma(low) < 40) continue
+        var rgb = 255 shl 24
+        for (s in 0..16 step 8) {
+            val a = px[i] shr s and 255
+            rgb = rgb or ((a + ((low shr s and 255) - a) * amount).toInt() shl s)
+        }
+        out[i] = rgb
+    }
+    return out
+}
 
 private fun crop(b: Bitmap, ratio: Float): Bitmap {
     if (ratio == 0f) return b
@@ -24,6 +51,7 @@ private fun crop(b: Bitmap, ratio: Float): Bitmap {
     val w = minOf(b.width, (b.height * r).toInt()); val h = minOf(b.height, (w / r).toInt())
     return Bitmap.createBitmap(b, (b.width - w) / 2, (b.height - h) / 2, w, h)
 }
+
 private fun mix(p: Int, v: List<Float>): Int {
     val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(p, it) }
     val pos = hsv[0] / 60; val i = pos.toInt() % 6; val j = (i + 1) % 6; val t = pos - pos.toInt()
@@ -34,6 +62,7 @@ private fun mix(p: Int, v: List<Float>): Int {
     hsv[2] = (hsv[2] + light).coerceIn(0f, 1f)
     return android.graphics.Color.HSVToColor(hsv)
 }
+
 private fun sharpen(px: IntArray, w: Int, h: Int, amount: Float): IntArray {
     val out = px.copyOf()
     for (y in 1 until h - 1) for (x in 1 until w - 1) {
@@ -48,10 +77,12 @@ private fun sharpen(px: IntArray, w: Int, h: Int, amount: Float): IntArray {
     }
     return out
 }
+
 fun develop(input: Bitmap, v: List<Float>): Bitmap {
     val src = crop(input, RATIOS[v[CROP].toInt()].second)
     val w = src.width; val h = src.height
     val px = IntArray(w * h).also { src.getPixels(it, 0, w, 0, 0, w, h) }
+    val original = if (v[GROUND] > 0f) px.copyOf() else px
     val gain = 2f.pow(v[0] * 2)
     fun tone(input: Float): Float {
         var x = input * gain
@@ -59,6 +90,7 @@ fun develop(input: Bitmap, v: List<Float>): Bitmap {
         val t = x.coerceIn(0f, 1f)
         x += v[2] * 0.8f * t * t * t * (1 - t) + v[3] * 0.8f * t * (1 - t).pow(3)
         x += v[4] * 0.2f * t * t + v[5] * 0.2f * (1 - t) * (1 - t)
+        // Kurva tiga titik: bayangan, tengah, terang
         val y = floatArrayOf(0f, 0.25f + v[10] * 0.15f, 0.5f + v[11] * 0.2f, 0.75f + v[12] * 0.15f, 1f)
         val pos = x.coerceIn(0f, 1f) * 4
         val k = minOf(pos.toInt(), 3)
@@ -76,20 +108,43 @@ fun develop(input: Bitmap, v: List<Float>): Bitmap {
         px[i] = argb(r, g, b)
     }
     if ((HSL until CROP).any { v[it] != 0f }) for (i in px.indices) px[i] = mix(px[i], v)
-    val result = if (v[SHARP] > 0f) sharpen(px, w, h, v[SHARP]) else px
+    if (v[VIGNETTE] != 0f) for (i in px.indices) {
+        val dx = (i % w) * 2f / w - 1; val dy = (i / w) * 2f / h - 1
+        val f = 1 + v[VIGNETTE] * (dx * dx + dy * dy) / 2
+        px[i] = argb((px[i] shr 16 and 255) / 255f * f, (px[i] shr 8 and 255) / 255f * f, (px[i] and 255) / 255f * f)
+    }
+    val small = if (v[STARS] > 0f) shrinkStars(px, w, h, v[STARS]) else px
+    val result = if (v[SHARP] > 0f) sharpen(small, w, h, v[SHARP]) else small
+    // Masking: di bawah garis cakrawala memakai foto asli dengan eksposur sendiri
+    if (v[GROUND] > 0f) {
+        val horizon = h * (1 - v[GROUND])
+        val soft = maxOf(1f, h * 0.04f)
+        val light = 2f.pow(v[GROUND_LIGHT] * 2)
+        for (i in result.indices) {
+            val a = ((i / w - horizon) / soft + 0.5f).coerceIn(0f, 1f)
+            if (a == 0f) continue
+            fun c(s: Int) = ((result[i] shr s and 255) * (1 - a) + (original[i] shr s and 255) * light * a) / 255f
+            result[i] = argb(c(16), c(8), c(0))
+        }
+    }
     return Bitmap.createBitmap(result, w, h, Bitmap.Config.ARGB_8888)
 }
+
 private fun argb(r: Float, g: Float, b: Float): Int {
     fun c(x: Float) = (x.coerceIn(0f, 1f) * 255 + 0.5f).toInt()
     return (255 shl 24) or (c(r) shl 16) or (c(g) shl 8) or c(b)
 }
+
 private class Img(val w: Int, val h: Int, val d: FloatArray) {
     fun bitmap() = Bitmap.createBitmap(IntArray(w * h) { argb(d[it * 3], d[it * 3 + 1], d[it * 3 + 2]) }, w, h, Bitmap.Config.ARGB_8888)
 }
+
 private fun Bitmap.img(): Img {
     val px = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
     return Img(width, height, FloatArray(px.size * 3) { (px[it / 3] shr (16 - 8 * (it % 3)) and 255) / 255f })
 }
+
+// Median dan MAD per kanal, dari sampel piksel
 private fun stats(m: Img): Pair<FloatArray, FloatArray> {
     val med = FloatArray(3); val mad = FloatArray(3)
     for (c in 0..2) {
@@ -100,6 +155,8 @@ private fun stats(m: Img): Pair<FloatArray, FloatArray> {
     }
     return med to mad
 }
+
+// Menjalankan satu tile persegi; mendukung layout NHWC maupun NCHW
 private class Net(val s: OrtSession, fallback: Int) {
     private val name = s.inputNames.first()
     private val shape = (s.inputInfo.getValue(name).info as TensorInfo).shape
@@ -116,6 +173,7 @@ private class Net(val s: OrtSession, fallback: Int) {
         }
     }
 }
+
 private fun tiled(net: Net, m: Img, pre: (Float, Int) -> Float, post: (Float, Int) -> Float): Img {
     val step = net.size / 2; val off = net.size / 4
     val out = FloatArray(m.d.size)
@@ -131,12 +189,15 @@ private fun tiled(net: Net, m: Img, pre: (Float, Int) -> Float, post: (Float, In
     }
     return Img(m.w, m.h, out)
 }
+
 private fun denoise(net: Net, m: Img): Img {
     val (med, mad) = stats(m)
     val out = tiled(net, m, { v, c -> ((v - med[c]) / mad[c] * 0.04f).coerceIn(-10f, 10f) }, { v, c -> v / 0.04f * mad[c] + med[c] })
+    // Seperti GraXpert: bagian sangat terang (bintang) tetap memakai piksel asli
     for (i in out.d.indices) if (m.d[i] >= 10f / 0.04f * mad[i % 3] + med[i % 3]) out.d[i] = m.d[i]
     return out
 }
+
 private fun blur(d: FloatArray, size: Int, sigma: Float): FloatArray {
     val r = (4 * sigma + 0.5f).toInt()
     val k = FloatArray(2 * r + 1) { kotlin.math.exp(-0.5f * ((it - r) / sigma).pow(2)) }
@@ -149,7 +210,9 @@ private fun blur(d: FloatArray, size: Int, sigma: Float): FloatArray {
     }
     return pass(pass(d, 1, 0), 0, 1)
 }
+
 private fun starless(net: Net, m: Img) = tiled(net, m, { v, _ -> v * 2 - 1 }, { v, _ -> (v + 1) / 2 })
+
 private fun gradient(net: Net, m: Img): Img {
     val pad = 8; val inner = net.size - 2 * pad
     val small = Bitmap.createScaledBitmap(m.bitmap(), inner, inner, true).img()
@@ -179,7 +242,10 @@ private fun gradient(net: Net, m: Img): Img {
     }
     return Img(m.w, m.h, out)
 }
+
 val MODELS = listOf("Gradient removal", "Denoise", "Starless")
+
+// Urutan: gradient, denoise, starless. Satu model dimuat per tahap agar hemat RAM.
 fun runModels(dir: File, chosen: List<Boolean>, src: Bitmap, onStage: (String) -> Unit): Bitmap {
     var m = src.img()
     for (i in MODELS.indices) {
