@@ -133,6 +133,18 @@ class MainActivity : ComponentActivity() {
         val model = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) work { status = withContext(Dispatchers.IO) { importModel(uri, slot) } }
         }
+        // Cepat: simpan hasil pratinjau yang sudah diproses, tanpa menjalankan AI lagi
+        fun saveQuick() {
+            val input = base ?: return
+            busy = true
+            work {
+                try {
+                    status = "Menyimpan..."
+                    status = withContext(Dispatchers.Default) { "Tersimpan di " + saveToGallery(develop(input, values.toList())) }
+                } finally { busy = false }
+            }
+        }
+
         fun save() {
             val from = source ?: return
             busy = true
@@ -175,7 +187,14 @@ class MainActivity : ComponentActivity() {
                     TextButton({ photo = null; status = "" }) { Text("Galeri") }
                     TextButton({ compare = !compare }) { Text(if (compare) "Hasil" else "Asli") }
                     TextButton({ values.indices.forEach { values[it] = 0f }; base = photo; ops = emptyList() }) { Text("Reset") }
-                    TextButton({ save() }, enabled = !busy) { Text("Ekspor") }
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton({ menu = true }, enabled = !busy) { Text("Ekspor") }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem({ Text("Cepat (ukuran pratinjau)") }, { menu = false; saveQuick() })
+                            DropdownMenuItem({ Text("Resolusi penuh (AI diulang)") }, { menu = false; save() })
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), Arrangement.Center) {
                     TextButton({ jump(step - 1) }, enabled = step > 0) { Text("Urungkan") }
